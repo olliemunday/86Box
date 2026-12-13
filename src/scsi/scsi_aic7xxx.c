@@ -1114,6 +1114,8 @@ typedef struct aic7xxx_t {
     uint32_t hcntrl_logs; /* how many HCNTRL writes have been traced */
 
     pc_timer_t seq_timer;
+    uint64_t   st_ticks, st_kicks, st_wakes, st_busy, st_sel, st_qin, st_dma, st_disc, st_run;
+    double     st_last;
     pc_timer_t sel_timer;
     pc_timer_t tgt_timer;
     pc_timer_t req_timer; /* the target's turnaround between message bytes */
@@ -5144,6 +5146,7 @@ aic_loop_wake(aic7xxx_t *dev)
     if (!dev->loop_parked)
         return;
     dev->loop_parked = 0;
+    dev->st_wakes++;
     /* The time it was parked went on passes of the loop: what it is owed
        starts now, as a spinning sequencer would come to the change within
        a pass of it. */
@@ -5670,6 +5673,7 @@ aic_seq_timer(void *priv)
     /* Microseconds have passed: whatever was a few instructions away has
        happened. */
     dev->host_wait = 0;
+    dev->st_ticks++;
     aic_tgt_req_due(dev);
 
     aic_select_pending(dev);
@@ -5686,6 +5690,22 @@ aic_seq_timer(void *priv)
        still be woken by. Parked on a loop with none of that under way,
        only the host can change what it reads, and every host access wakes
        it (aic_loop_wake). */
+    dev->st_run  += (!aic_paused(dev) && !dev->loop_parked);
+    dev->st_busy += (dev->bus_state == BUS_BUSY);
+    dev->st_sel  += dev->selecting;
+    dev->st_qin  += !!dev->qin_cnt;
+    dev->st_dma  += !!(dev->dfcntrl & (SCSIEN | HDMAEN));
+    dev->st_disc += aic_any_disconnected(dev);
+    if ((aic_now_us() - dev->st_last) >= 1000000.0) {
+        pclog("AIC stats %s: ticks=%llu kicks=%llu wakes=%llu running=%llu busy=%llu sel=%llu qin=%llu dma=%llu disc=%llu\n",
+              dev->tag, (unsigned long long) dev->st_ticks, (unsigned long long) dev->st_kicks,
+              (unsigned long long) dev->st_wakes, (unsigned long long) dev->st_run, (unsigned long long) dev->st_busy,
+              (unsigned long long) dev->st_sel, (unsigned long long) dev->st_qin, (unsigned long long) dev->st_dma,
+              (unsigned long long) dev->st_disc);
+        dev->st_ticks = dev->st_kicks = dev->st_wakes = dev->st_busy = dev->st_sel = 0;
+        dev->st_qin = dev->st_dma = dev->st_disc = dev->st_run = 0;
+        dev->st_last = aic_now_us();
+    }
     if ((!aic_paused(dev) && !dev->loop_parked) || (dev->bus_state == BUS_BUSY) || dev->selecting || dev->qin_cnt ||
         (dev->dfcntrl & (SCSIEN | HDMAEN)) || aic_any_disconnected(dev))
         timer_on_auto(&dev->seq_timer, dev->asleep ? 50.0 : 10.0);
@@ -5704,6 +5724,7 @@ aic_seq_timer(void *priv)
 static void
 aic_seq_kick(aic7xxx_t *dev)
 {
+    dev->st_kicks++;
     dev->asleep = 0;
     if (dev->loop_parked) {
         aic_loop_wake(dev);
