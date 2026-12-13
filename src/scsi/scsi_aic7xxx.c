@@ -1114,6 +1114,7 @@ typedef struct aic7xxx_t {
     uint32_t hcntrl_logs; /* how many HCNTRL writes have been traced */
 
     pc_timer_t seq_timer;
+    uint64_t   st_f_state, st_f_wr, st_f_rd, st_f_quiet, st_edges;
     uint64_t   st_ticks, st_kicks, st_wakes, st_busy, st_sel, st_qin, st_dma, st_disc, st_run;
     double     st_last;
     pc_timer_t sel_timer;
@@ -5082,16 +5083,29 @@ aic_loop_quiet(aic7xxx_t *dev)
 static int
 aic_loop_same(aic7xxx_t *dev)
 {
+    dev->st_edges++;
     if ((dev->accum != dev->loop_accum) || (dev->sindex != dev->loop_sindex) || (dev->dindex != dev->loop_dindex) ||
         (dev->flags != dev->loop_flags) || (dev->function1 != dev->loop_function1) || (dev->scbptr != dev->loop_scbptr) ||
         (dev->sp != dev->loop_sp) || (dev->intstat != dev->loop_intstat) ||
-        memcmp(dev->stack, dev->loop_stack, sizeof(dev->stack)))
+        memcmp(dev->stack, dev->loop_stack, sizeof(dev->stack))) {
+        dev->st_f_state++;
         return 0;
-    for (uint8_t i = 0; i < dev->loop_nwr; i++) {
-        if (aic_loop_peek(dev, dev->loop_wr[i].addr, dev->loop_wr[i].scbptr) != dev->loop_wr[i].val)
-            return 0;
     }
-    return aic_loop_reads_hold(dev) && aic_loop_quiet(dev);
+    for (uint8_t i = 0; i < dev->loop_nwr; i++) {
+        if (aic_loop_peek(dev, dev->loop_wr[i].addr, dev->loop_wr[i].scbptr) != dev->loop_wr[i].val) {
+            dev->st_f_wr++;
+            return 0;
+        }
+    }
+    if (!aic_loop_reads_hold(dev)) {
+        dev->st_f_rd++;
+        return 0;
+    }
+    if (!aic_loop_quiet(dev)) {
+        dev->st_f_quiet++;
+        return 0;
+    }
+    return 1;
 }
 
 /* A branch went backwards, to dev->pc: the top of a loop, perhaps. The
@@ -5702,6 +5716,12 @@ aic_seq_timer(void *priv)
               (unsigned long long) dev->st_wakes, (unsigned long long) dev->st_run, (unsigned long long) dev->st_busy,
               (unsigned long long) dev->st_sel, (unsigned long long) dev->st_qin, (unsigned long long) dev->st_dma,
               (unsigned long long) dev->st_disc);
+        pclog("AIC loop: pc=%04X head=%04X failed=%04X parked=%i edges=%llu fail(state=%llu wr=%llu rd=%llu quiet=%llu) req_wait=%i host_wait=%i must_step=%i sleepctl=%02X seqctl=%02X\n",
+              dev->pc, dev->loop_head, dev->loop_failed, dev->loop_parked, (unsigned long long) dev->st_edges,
+              (unsigned long long) dev->st_f_state, (unsigned long long) dev->st_f_wr, (unsigned long long) dev->st_f_rd,
+              (unsigned long long) dev->st_f_quiet, (int) dev->req_wait, (int) dev->host_wait, (int) dev->must_step,
+              dev->sleepctl, dev->seqctl);
+        dev->st_edges = dev->st_f_state = dev->st_f_wr = dev->st_f_rd = dev->st_f_quiet = 0;
         dev->st_ticks = dev->st_kicks = dev->st_wakes = dev->st_busy = dev->st_sel = 0;
         dev->st_qin = dev->st_dma = dev->st_disc = dev->st_run = 0;
         dev->st_last = aic_now_us();
