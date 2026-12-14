@@ -45,7 +45,9 @@ project(86Box
     HOMEPAGE_URL "https://86box.net"
     LANGUAGES C CXX)
 
-if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
+# The browser build is wasm32 (32-bit pointers): wasm64 is slower and less widely supported.
+# It runs without the dynamic recompiler, which is where the 64-bit host assumptions are.
+if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8") AND NOT EMSCRIPTEN)
     message(FATAL_ERROR "Only 64-bit builds are supported.")
 endif()
 
@@ -121,6 +123,10 @@ include(CompilerFlags)
 #      Option       Description                                                  Def.
 #      ------       -----------                                                  ----
 option(RELEASE      "Release build"                                              OFF)
+if(EMSCRIPTEN AND NOT DEFINED CACHE{DYNAREC})
+    # The wasm JIT (src/codegen/codegen_backend_wasm.c) is opt-in: -DDYNAREC=ON
+    set(DYNAREC OFF CACHE BOOL "Dynamic recompiler")
+endif()
 option(DYNAREC      "Dynamic recompiler"                                         ON)
 option(OPENAL       "OpenAL"                                                     ON)
 option(RTMIDI       "RtMidi"                                                     ON)
@@ -156,6 +162,28 @@ if(ENABLE_MODEM_RAW_CAPTURE AND NOT ENABLE_MODEM_LOG)
 endif()
 option(LIBASAN      "Enable compilation with the addresss sanitizer"             OFF)
 option(QT           "Use the Qt-based user interface"                            ON)
+option(EMBEDDED     "Embedded frontend (src/wasm): headless, or driven by a web page" OFF)
+option(SLIRP        "SLiRP user-mode networking (libslirp)"                      ON)
+option(SNDFILE      "Audio-file tracks in CD images (libsndfile)"                ON)
+if(EMSCRIPTEN)
+    # The browser build: no Qt/SDL, no native audio or MIDI, no executable memory.
+    set(EMBEDDED    ON  CACHE BOOL "" FORCE)
+    set(QT          OFF CACHE BOOL "" FORCE)
+    set(OPENAL      OFF CACHE BOOL "" FORCE)
+    set(RTMIDI      OFF CACHE BOOL "" FORCE)
+    set(FLUIDSYNTH  OFF CACHE BOOL "" FORCE)
+    set(MUNT        OFF CACHE BOOL "" FORCE)
+    set(SOUNDCANVAS OFF CACHE BOOL "" FORCE)
+    set(DISCORD     OFF CACHE BOOL "" FORCE)
+    set(DISASM      OFF CACHE BOOL "" FORCE)
+    set(LIBRASHADER OFF CACHE BOOL "" FORCE)
+    set(SLIRP       OFF CACHE BOOL "" FORCE)
+    set(SNDFILE     OFF CACHE BOOL "" FORCE)
+    set(CMAKE_MACOSX_BUNDLE OFF CACHE BOOL "" FORCE)
+endif()
+if(EMBEDDED)
+    set(QT OFF CACHE BOOL "" FORCE)
+endif()
 option(SDL2         "Use SDL2 instead of SDL3"                                   OFF)
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)

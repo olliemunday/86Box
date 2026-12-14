@@ -194,6 +194,9 @@ block_allocate:
     }
 
     codegen_allocator_usage++;
+#ifdef CODEGEN_BACKEND_WASM
+    codegen_backend_wasm_code_clear(&mem_block_alloc[block->offset]);
+#endif
     return block;
 }
 void
@@ -208,6 +211,9 @@ codegen_allocator_free(mem_block_t *block)
     while (1) {
         int next_block_nr = block->next;
         codegen_allocator_usage--;
+#ifdef CODEGEN_BACKEND_WASM
+        codegen_backend_wasm_code_free(&mem_block_alloc[block->offset]);
+#endif
 
         block->next         = mem_block_free_list;
         block->code_block   = BLOCK_INVALID;
@@ -233,6 +239,9 @@ codegen_allocator_free_version(mem_block_t *block)
     while (1) {
         int next_block_nr = block->next;
         codegen_allocator_usage--;
+#ifdef CODEGEN_BACKEND_WASM
+        codegen_backend_wasm_code_free(&mem_block_alloc[block->offset]);
+#endif
 
         block->next         = mem_block_free_list;
         block->code_block   = BLOCK_INVALID;

@@ -887,6 +887,12 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
     codegen_flags_dead_note_ops(ir);
     codegen_reg_process_dead_list(ir);
     codegen_flags_dead_pass(ir, codegen_unroll_count ? codegen_unroll_start : 0, unroll_end);
+#ifdef CODEGEN_BACKEND_HAS_IR_CHECK
+    /*The backend leaves the block to the interpreter (wasm: a uop it has
+      no handler for, a debug knob)*/
+    if (!codegen_backend_ir_check(ir, block))
+        return;
+#endif
     block_write_data = codeblock_allocator_get_ptr(block->head_mem_block);
     block_pos        = 0;
     codegen_backend_prologue(block);

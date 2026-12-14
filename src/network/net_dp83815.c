@@ -1414,7 +1414,7 @@ dp83815_init(UNUSED(const device_t *info))
 
     if (info->local >> 16) {
         /* Custom OUI. */
-        dev->mac[0] = info->local >> 32;
+        dev->mac[0] = (uint64_t) info->local >> 32;
         dev->mac[1] = info->local >> 24;
         dev->mac[2] = info->local >> 16;
     } else if (card_model > 0) {

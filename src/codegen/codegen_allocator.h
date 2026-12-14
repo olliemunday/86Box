@@ -18,7 +18,11 @@
   +/- 2GB. It was 32 MB on ARMv7 before we removed it*/
 
 #ifndef MEM_BLOCK_NR
-#if defined(__amd64__) || defined(_M_X64)
+#if defined(__wasm32__)
+/* wasm: a mem block holds only the table index of the block's function
+   (codegen_backend_wasm.h), so it is small, and one per code block will do. */
+#define MEM_BLOCK_NR 0x8000
+#elif defined(__amd64__) || defined(_M_X64)
 /* Two for each of BLOCK_SIZE's blocks: running out of these deletes every
    block at once. */
 #define MEM_BLOCK_NR 262144
@@ -36,6 +40,8 @@
 #define MEM_BLOCK_MASK (MEM_BLOCK_NR - 1)
 #if defined __aarch64__ || defined _M_ARM64
 #define MEM_BLOCK_SIZE 0x3e8
+#elif defined __wasm32__
+#define MEM_BLOCK_SIZE 16
 #else
 #define MEM_BLOCK_SIZE 0x3c0
 #endif

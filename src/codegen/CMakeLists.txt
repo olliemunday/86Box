@@ -68,6 +68,17 @@ if(DYNAREC)
             codegen_backend_loongarch64_uops.c
             codegen_backend_loongarch64_imm.c
         )
+    elseif(EMSCRIPTEN)
+        # ARCH is "unknown" under Emscripten
+        target_sources(dynarec PRIVATE
+            codegen_backend_wasm.c
+            codegen_backend_wasm_ops.c
+            codegen_backend_wasm_uops.c
+            codegen_backend_wasm_uops_int.c
+            codegen_backend_wasm_uops_mem.c
+            codegen_backend_wasm_uops_fpu.c
+            codegen_backend_wasm_uops_mmx.c
+        )
     else()
         message(SEND_ERROR
             "Dynarec is incompatible with target platform ${ARCH}")

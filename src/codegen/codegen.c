@@ -951,7 +951,7 @@ codegen_fpu_guard_int_range(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, ui
     int jump_uop;
 
     codegen_accumulate_flush(ir);
-#if defined __aarch64__ || defined _M_ARM64 || defined __amd64__ || defined _M_X64
+#if defined __aarch64__ || defined _M_ARM64 || defined __amd64__ || defined _M_X64 || defined __wasm32__
     uop_MOV_REG_PTR(ir, IREG_temp1_D, (void *) &bounds[0]);
     uop_MOV_REG_PTR(ir, IREG_temp2_D, (void *) &bounds[1]);
 #    ifdef CODEGEN_BACKEND_HAS_COLD_REGION
@@ -960,7 +960,7 @@ codegen_fpu_guard_int_range(ir_data_t *ir, uint32_t fetchdat, uint32_t op_32, ui
     jump_uop = uop_FCMP_JWITHIN_DEST(ir, IREG_ST(0), IREG_temp1_D, IREG_temp2_D);
 #    endif
 #else
-    /*Only the arm64 and x86-64 backends implement UOP_FCMP_JWITHIN_DEST*/
+    /*Only the arm64, x86-64 and wasm backends implement UOP_FCMP_JWITHIN_DEST*/
     uop_MOV_REG_PTR(ir, IREG_temp1_D, (void *) &bounds[1]);
     uop_FCOM(ir, IREG_temp1_W, IREG_ST(0), IREG_temp1_D); /* C0 alone: below hi */
     uop_MOV_REG_PTR(ir, IREG_temp2_D, (void *) &bounds[0]);

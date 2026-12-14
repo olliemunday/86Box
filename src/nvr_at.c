@@ -1292,7 +1292,7 @@ nvr_at_init(const device_t *info)
     local->cent         = (info->local >> 16) & 0xff;
     local->default_addr = (info->local >> 24) & 0xffff;
     local->def          = (local->flags & FLAG_ZERO_DEFAULT) ? 0x00 : 0xff;
-    nvr->irq            = (info->local >> 40) & 0xff;
+    nvr->irq            = (int) (((uint64_t) info->local >> 40) & 0xff);
 
     if (nvr->irq == 0x7f)
         nvr->irq = -1;

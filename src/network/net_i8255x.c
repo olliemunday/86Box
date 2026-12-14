@@ -2270,7 +2270,7 @@ nic_init(const device_t *info)
 
     if (info->local >> 16) {
         /* Custom OUI. */
-        mac_bytes[0] = info->local >> 32;
+        mac_bytes[0] = (uint64_t) info->local >> 32;
         mac_bytes[1] = info->local >> 24;
         mac_bytes[2] = info->local >> 16;
     } else {

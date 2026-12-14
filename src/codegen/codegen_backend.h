@@ -7,6 +7,8 @@
 #    include "codegen_backend_arm64.h"
 #elif defined __loongarch_lp64
 #    include "codegen_backend_loongarch64.h"
+#elif defined __wasm32__
+#    include "codegen_backend_wasm.h"
 #else
 #    error New dynamic recompiler not implemented on your platform
 #endif

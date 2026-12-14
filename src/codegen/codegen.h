@@ -38,7 +38,7 @@ typedef struct codeblock_t {
     uint16_t flags;
     uint8_t  ins;
     uint8_t  TOP;
-#if defined(__aarch64__) || defined(_M_ARM64) || defined(__amd64__) || defined(_M_X64)
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__amd64__) || defined(_M_X64) || defined(__wasm32__)
     /*Changes whenever the block is freed, recompiled or has a field a link
       slot relies on changed; never 0. See codegen_link.h.*/
     uint32_t link_gen;
@@ -82,6 +82,11 @@ typedef struct codeblock_t {
       for itself resets smc_strikes to 0. Kept per block, so code that is
       rewritten often does not keep other code on its page from compiling.*/
     uint8_t  smc_strikes;
+#if defined(__wasm32__)
+    /*Visits since the block was recorded that were interpreted before it is
+      compiled (codegen_wasm_threshold, 386_dynarec.c)*/
+    uint8_t  wasm_visits;
+#endif
     uint64_t smc_cooldown_until;
 } codeblock_t;
 

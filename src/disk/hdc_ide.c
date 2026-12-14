@@ -361,6 +361,14 @@ ide_async_read_init(ide_t *ide)
 {
     ide_async_read_t *state;
 
+#ifdef __EMSCRIPTEN__
+    /* The worker's file reads are proxied to the main thread, which is the
+       CPU thread: they only run once the CPU blocks in
+       ide_async_read_finish(), so nothing overlaps and every read costs
+       several thread round trips (17% of a Windows 95 boot). Read
+       synchronously instead. */
+    return;
+#endif
     if ((ide == NULL) || (ide->channel < 0) || (ide->channel >= IDE_NUM))
         return;
 

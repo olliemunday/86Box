@@ -54,6 +54,13 @@
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 
+/* Per-second counts of the wasm backend's bench statistics (WASM_JIT_SECOND) */
+#if defined(USE_DYNAREC) && defined(CODEGEN_BACKEND_WASM)
+#    define CODEGEN_WASM_SEC(f) codegen_wasm_sec.f++
+#else
+#    define CODEGEN_WASM_SEC(f)
+#endif
+
 int inrecomp                = 0;
 int cpu_block_end           = 0;
 int cpu_end_block_after_ins = 0;
@@ -771,6 +778,7 @@ exec386_dynarec_dyn(const int dbg)
        fetched through the device's read handlers, and nothing tracks writes
        there, so it is interpreted every time rather than kept in a block. */
     if (!cpu_state.abrt && (_mem_exec[phys_addr >> MEM_GRANULARITY_BITS] == NULL)) {
+        CODEGEN_WASM_SEC(interp);
         exec386_dynarec_int();
         return;
     }
@@ -840,11 +848,13 @@ exec386_dynarec_dyn(const int dbg)
                 (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED) ||
                  (block->page_mask & *block->dirty_mask) ||
                  (block->page_mask2 && (block->page_mask2 & *block->dirty_mask2)))) {
+                CODEGEN_WASM_SEC(interp);
                 exec386_dynarec_int();
                 return;
             }
 
             if (valid_block && (block->page_mask & *block->dirty_mask)) {
+                CODEGEN_WASM_SEC(flushes);
                 codegen_check_flush(page, page->dirty_mask, phys_addr);
 #        ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 /* Covers the flag write just below. */
@@ -870,6 +880,7 @@ exec386_dynarec_dyn(const int dbg)
                 if ((block->phys_2 ^ phys_addr_2) & ~0xfff)
                     valid_block = 0;
                 else if (block->page_mask2 & *block->dirty_mask2) {
+                    CODEGEN_WASM_SEC(flushes);
                     codegen_check_flush(page_2, page_2->dirty_mask, phys_addr_2);
 #        ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                     /* Covers the flag write just below. */
@@ -911,7 +922,30 @@ exec386_dynarec_dyn(const int dbg)
 
     if (valid_block && (block->flags & CODEBLOCK_WAS_RECOMPILED))
     {
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+#    if defined(CODEGEN_BACKEND_WASM)
+        /* A table index, 0 for a block the backend left to the
+           interpreter (codegen_backend_wasm.h). */
+        codegen_wasm_code_t code = codegen_backend_wasm_code(block);
+#        ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+        const int link = codegen_block_link;
+
+        if ((from != NULL) && link) {
+            codegen_link_patch(from, block, phys_addr);
+            /* entry is only a "filled" mark on wasm: it holds the target's
+               table index instead (codegen_wasm_link()), which link_gen
+               keeps valid as it keeps the slot's other fields. */
+            if (from->entry && (from->block == block))
+                from->entry = (uint8_t *) (uintptr_t) code;
+        }
+#        endif
+
+        if (!code) {
+            block->used = 1;
+            CODEGEN_WASM_SEC(interp);
+            exec386_dynarec_int();
+            return;
+        }
+#    elif defined(CODEGEN_BACKEND_HAS_BLOCK_LINK)
         codegen_link_slot_t *(*code)(void) = (void *) &block->data[BLOCK_START];
         /* Only codegen_init() and codegen_reset() change it. */
         const int link = codegen_block_link;
@@ -930,7 +964,14 @@ exec386_dynarec_dyn(const int dbg)
            (RDTSC, RDMSR, OUT) must see only a reset raised by this one. */
         x86_was_reset = 0;
         inrecomp = 1;
-#    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+#    if defined(CODEGEN_BACKEND_WASM) && defined(CODEGEN_BACKEND_HAS_BLOCK_LINK)
+        /* A wasm block returns nothing: an exit that missed its link leaves
+           its slot here (codegen_wasm_link()), any other exit NULL. */
+        codegen_wasm_link_from = NULL;
+        code();
+        if (link)
+            link_from = codegen_wasm_link_from;
+#    elif defined(CODEGEN_BACKEND_HAS_BLOCK_LINK)
         /* A block compiled without links returns nothing. */
         if (link)
             link_from = code();
@@ -958,6 +999,19 @@ exec386_dynarec_dyn(const int dbg)
         if (x86_was_reset)
             codegen_reset();
     } else if (valid_block && !cpu_state.abrt) {
+#    if defined(CODEGEN_BACKEND_WASM)
+        /* Compiling a block costs a wasm module (tens of microseconds), as
+           much as interpreting it dozens of times: code run only a few times
+           (most of a boot's) is interpreted until its visit count since it
+           was recorded reaches the threshold. A block recompiled after its
+           code changed is past it already. */
+        if (block->wasm_visits < codegen_wasm_threshold) {
+            block->wasm_visits++;
+            CODEGEN_WASM_SEC(interp);
+            exec386_dynarec_int();
+            return;
+        }
+#    endif
         start_pc                 = cs + cpu_state.pc;
         const int max_block_size = (block->flags & CODEBLOCK_BYTE_MASK) ? ((128 - 25) - (start_pc & 0x3f)) : 1000;
 
@@ -971,6 +1025,7 @@ exec386_dynarec_dyn(const int dbg)
         }
 #    endif
         codegen_record_faulted = 0;
+        CODEGEN_WASM_SEC(compiles);
         codegen_block_start_recompile(block);
         codegen_in_recompile = 1;
 
@@ -1000,6 +1055,7 @@ exec386_dynarec_dyn(const int dbg)
 
                 cpu_state.pc++;
 
+                CODEGEN_WASM_SEC(compile_ins);
                 codegen_generate_call(opcode, x86_opcodes[(opcode | cpu_state.op32) & 0x3ff], fetchdat, cpu_state.pc, cpu_state.pc - 1);
                 codegen_block_version_check_ins(cs + cpu_state.oldpc);
 
@@ -1103,7 +1159,11 @@ exec386_dynarec_dyn(const int dbg)
         int record_discarded = 0;
 
         codegen_record_faulted = 0;
+        CODEGEN_WASM_SEC(marks);
         codegen_block_init(phys_addr);
+#    if defined(CODEGEN_BACKEND_WASM)
+        codeblock[block_current].wasm_visits = 0;
+#    endif
 
         while (!cpu_block_end) {
             oldcs  = CS;
@@ -1118,6 +1178,7 @@ exec386_dynarec_dyn(const int dbg)
                most (Intel SDM vol. 2, 2.3.11). The mark covers through it, so
                a long last instruction's tail is marked, on whichever page. */
             codegen_endpc = (cs + cpu_state.pc) + 14;
+            CODEGEN_WASM_SEC(mark_ins);
 
             fetchdat      = fastreadl_fetch(cs + cpu_state.pc);
 
@@ -1284,6 +1345,135 @@ cpu_irq_drain(void)
             (void) __atomic_fetch_or(&cpu_events.irq, 1, __ATOMIC_RELAXED);
     }
 }
+
+#if defined(CODEGEN_BACKEND_WASM) && defined(CODEGEN_BACKEND_HAS_BLOCK_LINK)
+/* The slot of the last link exit that missed, for the dispatcher to patch;
+   the dispatcher clears it before each block it calls. */
+codegen_link_slot_t *codegen_wasm_link_from;
+codegen_wasm_link_stats_t codegen_wasm_link_stats;
+
+/* The wasm backend's link routine (codegen_link.h), called by a compiled
+   block at an exit that can link (its end, or a jump out of it), after it
+   wrote everything back and set cpu_state.pc. Repeats what exec386_dynarec()
+   and exec386_dynarec_dyn() do between that block and the next one, on the
+   assumption that nothing in that stretch has anything to do. If every check
+   passes it does the loop's stores and returns the next block's table index,
+   which the block then tail-calls (return_call_indirect). Otherwise it
+   stores nothing, leaves the slot in codegen_wasm_link_from and returns 0:
+   the block returns to the dispatcher, which does it all the slow way. */
+uint32_t
+codegen_wasm_link(codegen_link_slot_t *slot)
+{
+    const codeblock_t *block = slot->block;
+    uint64_t           ev0, ev1, ev2, ev3, ev4;
+    uint32_t           ev5, ev6;
+    uint16_t           abrt_smi;
+    uint32_t           virt;
+    uint32_t           phys_page;
+    uint16_t           fpu_status;
+    uint16_t           status;
+    int32_t            cycdiff;
+    uint64_t           new_tsc;
+    uint32_t           idx;
+    int                cached;
+
+    /* The slot holds the target's table index in entry (the dispatcher
+       stores it after codegen_link_patch()), valid while link_gen is. */
+    idx = (uint32_t) (uintptr_t) slot->entry;
+    if (!idx || (slot->exit_pc != cpu_state.pc) || (slot->exit_cs != cs)) {
+        codegen_wasm_link_stats.miss_key++;
+        goto miss;
+    }
+    if (block->link_gen != slot->gen) {
+        codegen_wasm_link_stats.miss_gen++;
+        goto miss;
+    }
+
+    /* After the block (exec386_dynarec_dyn(), exec386_dynarec_common()): no
+       reset raised, no CR0 paging toggle, nothing the loop would take or do
+       after a block (cpu_after_block_due(): init, ne, nmi, irq, the clock
+       control, abrt, smi_line), no debugger. Then the loop top's choice of
+       the recompiler: neither setting, no armed breakpoint, no trap flag.
+       halted is left out: the loop clears it, as the hit path does. The
+       links are only emitted with the debug registers off. */
+    memcpy(&ev0, &cpu_events.was_reset, 8);         /*was_reset, flush_pending*/
+    memcpy(&ev1, &cpu_events.init, 8);              /*init, ne*/
+    memcpy(&ev2, &cpu_events.force_interpreter, 8); /*force_interpreter, override_dynarec*/
+    memcpy(&ev3, &cpu_events.nmi_req, 8);           /*nmi, irq*/
+    memcpy(&ev4, &cpu_events.stpclk, 8);            /*stpclk, throttle_run*/
+    ev5 = cpu_events.dr_armed;
+    ev6 = debugger_attached;
+    memcpy(&abrt_smi, &cpu_state.abrt, sizeof(abrt_smi));
+    if ((ev0 | ev1 | ev2 | ev3 | ev4 | ev5 | ev6 | abrt_smi) || (cpu_state.flags & T_FLAG)) {
+        codegen_wasm_link_stats.miss_event++;
+        goto miss;
+    }
+
+    /* The TSC. If it moved, update_tsc() ran inside the block and the C loop
+       does the rest of that arithmetic. No timer due at the new TSC, and the
+       slice not used up. */
+    cycdiff = cycles_old - cycles;
+    new_tsc = tsc + cycdiff; /*as the loop adds it, whatever its sign*/
+    if ((tsc != tsc_old) || (cycles <= 0) || ((cycdiff > 0) && TIMER_VAL_LESS_THAN_VAL(timer_target, new_tsc))) {
+        codegen_wasm_link_stats.miss_time++;
+        goto miss;
+    }
+
+    /* Paging and cache-disable bits as when the slot was filled, and
+       get_phys(cs + pc) on the page it gave then */
+    if ((cr0 & 0xc0000000) != slot->cr0_bits) {
+        codegen_wasm_link_stats.miss_block++;
+        goto miss;
+    }
+    virt   = slot->virt;
+    cached = !((virt ^ get_phys_virt) & ~0xfff) && !(get_phys_phys & 0xfff);
+    if (cached)
+        phys_page = get_phys_phys;
+    else if (!(cr0 >> 31))
+        phys_page = (virt & rammask) & ~0xfff;
+    else if ((int) readlookup2[virt >> 12] != -1)
+        phys_page = ((uintptr_t) readlookup2[virt >> 12] + (virt & ~0xfff)) - (uintptr_t) ram;
+    else
+        phys_page = 1; /*never a page: a miss below*/
+
+    /* The block lookup and the checks made before running it: code not in
+       device memory, the status (with the FPU bits the dispatcher refreshes
+       from npxc) as when the slot was filled, the hash entry still the
+       block, and the fast-path test of exec386_dynarec_dyn(). page_mask and
+       dirty_mask are the block's, copied into the slot. */
+    fpu_status = ((cpu_state.npxc & 0x300) ? 0 : CPU_STATUS_FPU_PC24) | ((cpu_state.npxc & 0xc00) ? CPU_STATUS_FPU_RC_NZ : 0);
+    status     = (cpu_cur_status & ~(CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ)) | fpu_status;
+    if ((phys_page != slot->phys_page) || (status != slot->status) || (*slot->mem_exec == NULL) || (*slot->hash != slot->block_nr) ||
+        (((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST | CODEBLOCK_HAS_PAGE2)) ^ CODEBLOCK_WAS_RECOMPILED) |
+         ((slot->top ^ cpu_state.TOP) & slot->top_mask)) ||
+        (slot->page_mask & *slot->dirty_mask)) {
+        codegen_wasm_link_stats.miss_block++;
+        goto miss;
+    }
+
+    /* Every check passed: the stores the C loop would make */
+    tsc        = new_tsc;
+    cpu_halted = 0;
+    oldcs      = CS;
+    oldcpl     = CPL;
+    cycles_old = cycles;
+    tsc_old    = new_tsc;
+    if (!cached) {
+        get_phys_virt = virt;
+        get_phys_phys = phys_page;
+    }
+    cpu_fetch_device = 0;
+    cpu_cur_status   = status;
+    ((codeblock_t *) block)->used = 1;
+    ((codeblock_t *) block)->runs_left >>= 1;
+    codegen_wasm_link_stats.hit++;
+    return idx;
+
+miss:
+    codegen_wasm_link_from = slot;
+    return 0;
+}
+#endif
 
 /* As exec386_dynarec_int_common(): dbg is cpu_debug_regs_486, a constant, and
    the copy without it carries no debug register test per block. */
@@ -1481,6 +1671,10 @@ exec386_dynarec_dbg(int32_t cycs)
 void
 exec386_dynarec(int32_t cycs)
 {
+#    if defined(CODEGEN_BACKEND_WASM)
+    if (codegen_wasm_pending)
+        codegen_backend_wasm_tick();
+#    endif
     if (UNLIKELY(cpu_debug_regs_486))
         exec386_dynarec_dbg(cycs);
     else

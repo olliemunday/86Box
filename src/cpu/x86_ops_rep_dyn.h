@@ -1,3 +1,58 @@
+/* wasm only: REP MOVSD (32-bit addressing, DF clear) copies, while both
+   sides stay on pages the lookup tables map and inside their segments, as
+   a run of plain loads and stores, one element at a time in the same order,
+   with the cycle and SMI checks of the element loop after each element.
+   That is what each element of the loop below does through the lookup fast
+   paths of readmeml_n()/writememl_n(); only the per-element segment, limit
+   and translation checks are made once for the run. Anything else takes the
+   element loop. Windows 95 idle copies about 7M dwords per second, half of them aligned. */
+#if defined(__wasm32__)
+#    define REP_MOVSL_FAST_RUN(CNT_REG, SRC_REG, DEST_REG)                                                         \
+        if ((sizeof(CNT_REG) == 4) && !(cpu_state.flags & D_FLAG) && !trap) {                                      \
+            x86seg  *rs   = cpu_state.ea_seg;                                                                      \
+            uint32_t src  = rs->base + SRC_REG;                                                                     \
+            uint32_t dst  = es + DEST_REG;                                                                          \
+            uint32_t n    = CNT_REG;                                                                                \
+            uint32_t room = (0x1000 - (src & 0xfff)) >> 2;                                                         \
+            int      pm   = (msw & 1) && !(cpu_state.eflags & VM_FLAG);                                            \
+                                                                                                                  \
+            if (room < n)                                                                                          \
+                n = room;                                                                                          \
+            room = (0x1000 - (dst & 0xfff)) >> 2;                                                                  \
+            if (room < n)                                                                                          \
+                n = room;                                                                                          \
+            if ((n > 1) && !((src | dst) & 3) && (rs->base != 0xffffffff) && (es != 0xffffffff) &&                \
+                !SEG_NOT_WRITABLE(&cpu_state.seg_es) && !(pm && !(rs->access & 0x80)) &&                           \
+                !(pm && !(cpu_state.seg_es.access & 0x80)) &&                                                      \
+                (SRC_REG >= rs->limit_low) && ((SRC_REG + (n * 4 - 1)) >= SRC_REG) &&                              \
+                ((SRC_REG + (n * 4 - 1)) <= rs->limit_high) && (DEST_REG >= cpu_state.seg_es.limit_low) &&         \
+                ((DEST_REG + (n * 4 - 1)) >= DEST_REG) && ((DEST_REG + (n * 4 - 1)) <= cpu_state.seg_es.limit_high) && \
+                (readlookup2[src >> 12] != (uintptr_t) LOOKUP_INV) && (writelookup2[dst >> 12] != (uintptr_t) LOOKUP_INV)) { \
+                const uint32_t *ps   = (const uint32_t *) (readlookup2[src >> 12] + (uintptr_t) src);              \
+                uint32_t       *pd   = (uint32_t *) (writelookup2[dst >> 12] + (uintptr_t) dst);                   \
+                const int       cyc  = is486 ? 3 : 4;                                                              \
+                int             stop = 0;                                                                          \
+                                                                                                                  \
+                do {                                                                                               \
+                    *pd++ = *ps++;                                                                                 \
+                    DEST_REG += 4;                                                                                 \
+                    SRC_REG += 4;                                                                                  \
+                    CNT_REG--;                                                                                     \
+                    cycles -= cyc;                                                                                 \
+                    if ((cycles < cycles_end) || smi_line) {                                                       \
+                        stop = 1;                                                                                  \
+                        break;                                                                                     \
+                    }                                                                                              \
+                } while (--n);                                                                                     \
+                if (stop)                                                                                          \
+                    break;                                                                                         \
+                continue;                                                                                          \
+            }                                                                                                      \
+        }
+#else
+#    define REP_MOVSL_FAST_RUN(CNT_REG, SRC_REG, DEST_REG)
+#endif
+
 #define REP_OPS(size, CNT_REG, SRC_REG, DEST_REG)                                                                 \
     static int opREP_INSB_##size(UNUSED(uint32_t fetchdat))                                                       \
     {                                                                                                             \
@@ -295,6 +350,7 @@
         if (trap)                                                                                                 \
             cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/ \
         while (CNT_REG > 0) {                                                                                     \
+            REP_MOVSL_FAST_RUN(CNT_REG, SRC_REG, DEST_REG)                                                        \
             uint32_t temp;                                                                                        \
                                                                                                                   \
             SEG_CHECK_READ_REP(cpu_state.ea_seg);                                                                 \

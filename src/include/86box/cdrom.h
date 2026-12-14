@@ -574,6 +574,10 @@ typedef struct cdrom {
     uint8_t            hd_speed;    /* user-selected HD (HD DVD/BD) speed for generics */
     uint8_t            restricted_capacity; /* 1 = enforce media size limits (default) */
     uint8_t            cur_speed;
+    uint8_t            prevent;      /* PREVENT MEDIUM REMOVAL: the guest holds the disc in
+                                        (an eject from the guest or the frontend is refused). */
+    uint8_t            tray_req;     /* The guest moved the tray (START STOP UNIT with LoEj):
+                                        1 eject, 2 load; the embedded frontend clears it. */
 
     void              *priv;
 

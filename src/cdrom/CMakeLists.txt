@@ -16,12 +16,17 @@
 #
 
 set(WITH_SYSTEM_ZLIB ON)
-set(WITH_SYSTEM_ZSTD ON)
+if(EMSCRIPTEN)
+    set(WITH_SYSTEM_ZSTD OFF) # no Emscripten port; use libchdr's copy
+else()
+    set(WITH_SYSTEM_ZSTD ON)
+endif()
 add_subdirectory(libchdr)
 
-find_package(PkgConfig REQUIRED)
-
-pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+if(SNDFILE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+endif()
 
 add_library(cdrom OBJECT
     cdrom.c
@@ -42,15 +47,20 @@ add_library(cdrom OBJECT
     cdrom_chd.c
 )
 target_link_libraries(cdrom chdr-static)
-if(NOT WIN32)
+if(NOT SNDFILE)
+    # A stand-in whose sf_open() always fails (see the header).
+    target_include_directories(cdrom BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../wasm/compat)
+elseif(NOT WIN32)
 	target_include_directories(86Box PRIVATE PkgConfig::SNDFILE)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
 	target_include_directories(cdrom PRIVATE /usr/local/include)
 endif()
-target_link_libraries(86Box PkgConfig::SNDFILE)
+if(SNDFILE)
+    target_link_libraries(86Box PkgConfig::SNDFILE)
+endif()
 
-if (WIN32)
+if (SNDFILE AND WIN32)
     # MSYS2
     target_link_libraries(86Box -static ${SNDFILE_STATIC_LIBRARIES})
 endif()

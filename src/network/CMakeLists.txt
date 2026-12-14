@@ -18,7 +18,6 @@ set(net_sources)
 list(APPEND net_sources
     network.c
     net_pcap.c
-    net_slirp.c
     net_slirp_dhcp.c
     net_switch.c
     net_dp8390.c
@@ -51,11 +50,16 @@ if(ENABLE_VSERVER_RARP)
     list(APPEND net_sources net_slirp_rarp.c)
 endif()
 
+if(SLIRP)
+list(APPEND net_sources net_slirp.c)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SLIRP REQUIRED IMPORTED_TARGET slirp)
 target_link_libraries(86Box PkgConfig::SLIRP)
+else()
+list(APPEND net_sources net_slirp_none.c)
+endif()
 
-if(WIN32)
+if(SLIRP AND WIN32)
     target_link_libraries(PkgConfig::SLIRP INTERFACE wsock32 ws2_32 iphlpapi)
     if (NOT MSVC)
         target_link_libraries(PkgConfig::SLIRP INTERFACE iconv)

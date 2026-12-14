@@ -1498,6 +1498,9 @@ scsi_command_check_ready(const scsi_cdrom_t *dev, const uint8_t *cdb)
          */
         if (!dev->drv->is_sony || (cdb[0] != 0xc0))
             ret = 1;
+        /* Opening or closing the tray (START STOP UNIT with LoEj) works without a disc. */
+        if ((cdb[0] == GPCMD_START_STOP_UNIT) && (cdb[4] & 2))
+            ret = 0;
     } else if ((cdb[0] == GPCMD_READ_DVD_STRUCTURE) && (cdb[7] < 0xc0))
         ret = 1;
 
@@ -1706,6 +1709,7 @@ scsi_cdrom_reset(scsi_common_t *sc)
         dev->drv->cd_status    &= ~CD_STATUS_TRANSITION;
         dev->drv->cached_sector = -1;
         dev->drv->subc_sector   = -1;
+        dev->drv->prevent       = 0;
         dev->toc_cached         = 0;
     }
 }
@@ -4486,6 +4490,12 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
         case GPCMD_START_STOP_UNIT:
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
 
+            /* MEDIUM REMOVAL PREVENTED: an eject while the guest holds the disc in. */
+            if (((cdb[4] & 3) == 2) && dev->drv->prevent) {
+                scsi_cdrom_error_common(dev, SENSE_ILLEGAL_REQUEST, 0x53, 0x02, 0);
+                break;
+            }
+
             switch (cdb[4] & 3) {
                 case 0: /* Stop the disc. */
                     scsi_cdrom_stop(sc);
@@ -4501,9 +4511,11 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                 case 2: /* Eject the disc if possible. */
                     scsi_cdrom_stop(sc);
                     cdrom_eject(dev->id);
+                    dev->drv->tray_req = 1;
                     dev->toc_cached = 0;
                     break;
                 case 3: /* Load the disc (close tray). */
+                    dev->drv->tray_req = 2;
                     cdrom_reload(dev->id);
                     break;
 
@@ -4646,6 +4658,7 @@ atapi_out:
 
         case GPCMD_PREVENT_REMOVAL:
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
+            dev->drv->prevent = cdb[4] & 1;
             scsi_cdrom_command_complete(dev);
             break;
 

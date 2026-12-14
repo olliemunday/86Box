@@ -26,6 +26,9 @@ getDefaultROMPath(char *Path)
     // app's bundle ID to it to specify the final directory.
     if (appSupportDir) {
         NSString *appBundleID = [[NSBundle mainBundle] bundleIdentifier];
+        /* A bare executable (not in a .app) has no bundle identifier. */
+        if (appBundleID == nil)
+            appBundleID = @"net.86Box.86Box";
         appDirectory          = [appSupportDir URLByAppendingPathComponent:appBundleID];
         appDirectory          = [appDirectory URLByAppendingPathComponent:@"roms"];
     }

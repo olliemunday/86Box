@@ -3522,9 +3522,12 @@ modem_do_command(modem_t *modem, int repeat)
                             char *r = foundstr;
                             char *w = foundstr;
 
+                            /* Also spacing and punctuation ("1 800 555-0190", "(800) 555-0190"),
+                               which a phonebook entry cannot hold. */
                             for (; *r; r++) {
                                 if (*r != 'T' && *r != 't' && *r != 'P' && *r != 'p'
-                                    && *r != 'W' && *r != 'w')
+                                    && *r != 'W' && *r != 'w' && *r != ' ' && *r != '-'
+                                    && *r != '(' && *r != ')')
                                     *w++ = *r;
                             }
                             *w = '\0';
